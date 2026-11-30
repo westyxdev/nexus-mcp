@@ -1,0 +1,171 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-build:
+    name: Test & Build
+    runs-on: [self-hosted, build]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Run tests with coverage and build dist
+        run: |
+          mkdir -p "$PWD/_coverage"
+          docker run --rm \
+            -v "$PWD:/src:ro" \
+            -v "$PWD/_coverage:/out" \
+            -v nexus-npm-cache:/root/.npm \
+            -e npm_config_cache=/root/.npm \
+            -e HOST_UID="$(id -u)" \
+            -e HOST_GID="$(id -g)" \
+            docker.io/library/node:26.13.1-alpine \
+            sh -ec '
+              cp -a /src /tmp/work
+              cd /tmp/work
+              npm ci
+              npm run test:coverage
+              npm run build
+              cp -a coverage/. /out/
+              chown -R "${HOST_UID}:${HOST_GID}" /out
+            '
+      - uses: actions/upload-artifact@v7
+        with:
+          name: coverage-reports
+          path: _coverage/
+          retention-days: 7
+
+  sonarqube:
+    name: SonarQube
+    if: github.ref == 'refs/heads/main'
+    needs: [test-and-build]
+    runs-on: [self-hosted, build]
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        with:
+          name: coverage-reports
+          path: coverage/
+      - name: Run SonarQube scanner
+        env:
+          SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL }}
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          docker run --rm \
+            --user "$(id -u):$(id -g)" \
+            -v "$PWD:/usr/src" \
+            -e HOME=/tmp \
+            -e SONAR_USER_HOME=/tmp/.sonar \
+            -e SONAR_HOST_URL="$SONAR_HOST_URL" \
+            -e SONAR_TOKEN="$SONAR_TOKEN" \
+            docker.io/sonarsource/sonar-scanner-cli:12.1.0.3233_8.0.1 \
+            -Dsonar.working.directory=/tmp/sonar-work \
+            -Dsonar.host.url="$SONAR_HOST_URL" \
+            -Dsonar.token="$SONAR_TOKEN"
+
+  publish-npm:
+    name: Publish @westyx-nexus/mcp to npm
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test-and-build]
+    runs-on: [self-hosted, build]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Verify tag is reachable from origin/main
+        run: |
+          git fetch origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "ERROR: Tag $GITHUB_REF_NAME is not on origin/main. Refusing to publish."
+            exit 1
+          fi
+      - name: Build and publish @westyx-nexus/mcp to npmjs.com
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          docker run --rm \
+            -v "$PWD:/src:ro" \
+            -v nexus-npm-cache:/root/.npm \
+            -e npm_config_cache=/root/.npm \
+            -e VERSION="$VERSION" \
+            -e NPM_TOKEN="$NPM_TOKEN" \
+            docker.io/library/node:26.13.1-alpine \
+            sh -ec '
+              cp -a /src /tmp/work
+              cd /tmp/work
+              umask 077
+              NPMRC="$(mktemp)"
+              trap '\''rm -f "$NPMRC"'\'' EXIT
+              printf "//registry.npmjs.org/:_authToken=%s\n" "$NPM_TOKEN" > "$NPMRC"
+
+              npm ci
+              npm version "${VERSION}" --no-git-tag-version --allow-same-version
+              npm run build
+              if npm view "@westyx-nexus/mcp@${VERSION}" version --userconfig "$NPMRC" >/dev/null 2>&1; then
+                echo "@westyx-nexus/mcp@${VERSION} is already published"
+              else
+                echo "==> Publishing @westyx-nexus/mcp@${VERSION}"
+                npm publish --access public --userconfig "$NPMRC"
+              fi
+            '
+
+  github-release:
+    name: GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [publish-npm]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          gh release create "$TAG" --title "$TAG" --generate-notes
+
+  notify-nexus-release:
+    name: Notify Nexus Catalog
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [publish-npm]
+    runs-on: [self-hosted, build]
+    continue-on-error: true
+    steps:
+      - name: Report release to Nexus dev and prod catalogs
+        env:
+          NEXUS_DEV_SDK_RELEASE_TOKEN: ${{ secrets.NEXUS_DEV_SDK_RELEASE_TOKEN }}
+          NEXUS_PROD_SDK_RELEASE_TOKEN: ${{ secrets.NEXUS_PROD_SDK_RELEASE_TOKEN }}
+        run: |
+          set -eu
+          VERSION="${GITHUB_REF_NAME#v}"
+          RELEASE_URL="https://www.npmjs.com/package/@westyx-nexus/mcp/v/${VERSION}"
+          PAYLOAD=$(printf '{"version":"%s","release_url":"%s"}' "$VERSION" "$RELEASE_URL")
+          notify() {
+            ENV_NAME="$1"
+            BASE_URL="$2"
+            TOKEN="$3"
+            if [ -z "$TOKEN" ]; then
+              echo "Skipping ${ENV_NAME}: token not configured"
+              return 0
+            fi
+            echo "Reporting mcp ${VERSION} to ${ENV_NAME} (${BASE_URL})..."
+            curl -fsS --max-time 15 -X POST "${BASE_URL}/v1/internal/sdk-versions/mcp" \
+              -H "Authorization: Bearer ${TOKEN}" \
+              -H "Content-Type: application/json" \
+              -d "$PAYLOAD"
+            echo ""
+          }
+          notify "dev"  "https://api.westyx.cloud" "${NEXUS_DEV_SDK_RELEASE_TOKEN:-}" || true
+          notify "prod" "https://api.westyx.dev"   "${NEXUS_PROD_SDK_RELEASE_TOKEN:-}" || true
