@@ -110,4 +110,12 @@ describe('errorFromHttp', () => {
     expect(errorFromHttp(410, 'Gone', '').code).toBe('tenant_deleted');
     expect(errorFromHttp(423, 'Locked', '').code).toBe('service_locked');
   });
+
+  it('maps cross_umbrella_flags_only and frontend_cannot_use_secrets to clear tool messages (#483)', () => {
+    const cross = errorFromHttp(400, 'Bad Request', JSON.stringify({ error: 'cross_umbrella_flags_only' }));
+    expect(toolErrorText(cross)).toMatch(/feature flags only/i);
+
+    const fe = errorFromHttp(400, 'Bad Request', JSON.stringify({ error: 'frontend_cannot_use_secrets' }));
+    expect(toolErrorText(fe)).toMatch(/frontend services cannot store secrets/i);
+  });
 });

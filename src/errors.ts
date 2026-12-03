@@ -27,6 +27,8 @@ const ERROR_MESSAGES: Record<string, string> = {
   mcp_delete_not_allowed: 'Delete is only allowed in your personal dev env, not on shared environments.',
   mcp_delete_prod_forbidden: 'Deleting in production is never permitted.',
   environment_disabled: 'That environment is currently disabled on this project.',
+  cross_umbrella_flags_only: 'Cross-umbrella services hold feature flags only (configs and secrets are not supported).',
+  frontend_cannot_use_secrets: 'Frontend services cannot store secrets.',
   service_locked: 'This service is under emergency lockdown. Wait until a project owner lifts the lockdown.',
   tenant_deleted: 'This tenant has been deleted and its resources are unavailable.',
   payment_required: 'Tenant service access is suspended due to an overdue invoice. Resolve billing in the Nexus console.',

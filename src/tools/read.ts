@@ -25,7 +25,7 @@ export function registerReadTools(server: McpServer, client: NexusMcpClient): vo
     {
       title: 'List services',
       description:
-        'List the (non-umbrella) services available in a given environment. The response echoes the resolved project and env so you always know which scope the result is for.',
+        'List the services (including umbrella and cross-umbrella services) available in a given environment. The response echoes the resolved project and env so you always know which scope the result is for.',
       inputSchema: { project: projectArg, env: envArg },
       annotations: { readOnlyHint: true },
     },
