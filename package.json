@@ -1,5 +1,6 @@
 {
   "name": "@westyx-nexus/mcp",
+  "mcpName": "dev.westyx/nexus-mcp",
   "version": "0.2.9",
   "description": "Nexus MCP server - exposes a project's Nexus configs, flags, and secrets to AI coding agents over stdio, under backend-enforced scope (per-user MCP key, grant-gated; production reveal/write hard-blocked).",
   "keywords": [

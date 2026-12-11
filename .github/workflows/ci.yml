@@ -146,6 +146,58 @@ jobs:
               done < /tarballs/manifest.tsv
             '
 
+  publish-mcp-registry:
+    name: Publish to Official MCP Registry
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [publish-npm]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Publish server.json to registry.modelcontextprotocol.io
+        env:
+          MCP_REGISTRY_PRIVATE_KEY: ${{ secrets.MCP_REGISTRY_PRIVATE_KEY }}
+        run: |
+          set -eu
+          if [ -z "${MCP_REGISTRY_PRIVATE_KEY:-}" ]; then
+            echo "ERROR: MCP_REGISTRY_PRIVATE_KEY secret is not configured"
+            exit 1
+          fi
+          VERSION="${GITHUB_REF_NAME#v}"
+          PUBLISHER_VERSION="v1.8.24"
+          PUBLISHER_SHA256="6755b59d59dd0504b130b5d77bbbd7f21ba00f403d6cad035d478b64548a5bad"
+          TARBALL="/tmp/mcp-publisher.tar.gz"
+          curl -fsSL "https://github.com/modelcontextprotocol/registry/releases/download/${PUBLISHER_VERSION}/mcp-publisher_linux_amd64.tar.gz" -o "$TARBALL"
+          echo "${PUBLISHER_SHA256}  ${TARBALL}" | sha256sum -c -
+          tar -xzf "$TARBALL" -C /tmp mcp-publisher
+          chmod +x /tmp/mcp-publisher
+
+          VERSION="$VERSION" node -e '
+            const fs = require("fs");
+            const ver = process.env.VERSION;
+            const s = JSON.parse(fs.readFileSync("server.json", "utf8"));
+            s.version = ver;
+            for (const p of s.packages || []) {
+              if (p.registryType === "npm") p.version = ver;
+            }
+            fs.writeFileSync("server.json", JSON.stringify(s, null, 2) + "\n");
+          '
+
+          /tmp/mcp-publisher login dns --domain westyx.dev --private-key "$MCP_REGISTRY_PRIVATE_KEY"
+          if curl -fsS "https://registry.modelcontextprotocol.io/v0/servers/dev.westyx%2Fnexus-mcp/versions/${VERSION}" >/dev/null 2>&1; then
+            echo "dev.westyx/nexus-mcp@${VERSION} is already published in the Official MCP Registry"
+            exit 0
+          fi
+          for attempt in 1 2 3; do
+            if /tmp/mcp-publisher publish; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "Publish attempt ${attempt} failed (waiting for npm registry propagation)..."
+              sleep 15
+            fi
+          done
+          exit 1
+
   github-release:
     name: GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')

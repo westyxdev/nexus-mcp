@@ -1,0 +1,22 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "dev.westyx/nexus-mcp",
+  "title": "Westyx Nexus MCP",
+  "description": "Scoped access to Westyx Nexus configs, feature flags, and secrets over stdio for AI coding agents.",
+  "version": "0.2.12",
+  "repository": {
+    "url": "https://github.com/westyxdev/nexus-mcp",
+    "source": "github"
+  },
+  "websiteUrl": "https://westyx.dev",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "@westyx-nexus/mcp",
+      "version": "0.2.12",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}
